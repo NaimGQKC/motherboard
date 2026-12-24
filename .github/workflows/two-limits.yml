@@ -14,7 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, copy: a}
           - {os: ubuntu-24.04-arm, copy: a}
           - {os: macos-15, copy: a}
     runs-on: ${{ matrix.os }}
@@ -39,10 +38,10 @@ jobs:
         run: |
           src=$PWD/work/llama_cpp_python-0.3.38/vendor/llama.cpp
           python3 speed_limit/ask_early.py $src
+          python3 speed_limit_closer/pick_layout.py $src
           cmake -S $src -B work/b -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_METAL=OFF -DGGML_BLAS=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_UI=OFF
           cmake --build work/b -j 4 --target llama-bench llama-completion
           cc -O3 speed_limit/memory_limit.c -o work/limit -lpthread
       - name: Look closer
         run: |
-          cc -O2 speed_limit_closer/two_limits.c -o work/two -lpthread
-          python3 speed_limit_closer/look.py work $(getconf _NPROCESSORS_ONLN)
+          python3 speed_limit_closer/layout_race.py work $(getconf _NPROCESSORS_ONLN)
