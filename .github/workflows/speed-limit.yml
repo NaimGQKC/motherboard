@@ -1,0 +1,48 @@
+name: speed-limit
+# Measures how close ordinary machines get to their memory speed limit when running an AI model.
+on:
+  push:
+    paths: [".github/workflows/speed-limit.yml", "speed_limit/**"]
+permissions:
+  contents: read
+concurrency:
+  group: speed-limit
+  cancel-in-progress: true
+jobs:
+  race:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, copy: a}
+          - {os: ubuntu-24.04, copy: b}
+          - {os: ubuntu-24.04-arm, copy: a}
+          - {os: macos-15, copy: a}
+          - {os: macos-15-intel, copy: a}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: Download the engine and three versions of one model
+        run: |
+          mkdir work && cd work
+          curl -fsSL --retry 3 -o src.tgz https://files.pythonhosted.org/packages/6c/50/e3eba8a25c3927659da15d80bdc3f5ce8692f4f7cda16eeabde5185e1164/llama_cpp_python-0.3.38.tar.gz
+          for f in Q4_K_M Q4_0 Q8_0; do curl -fsSL --retry 3 -o $f.gguf https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-$f.gguf; done
+          cat > sums <<'S'
+          0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f  src.tgz
+          b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897  Q4_K_M.gguf
+          c876f159707a4e4f70e045106c69db15bfc935a4981706fd4f65c6e7ea1e81c5  Q4_0.gguf
+          0becaa825564295d82e9af4d008bca5f8b7f5f73bf1c6a0b58f7c53ef26b47fd  Q8_0.gguf
+          S
+          shasum -a 256 -c sums
+          tar xzf src.tgz
+      - name: Build
+        run: |
+          src=$PWD/work/llama_cpp_python-0.3.38/vendor/llama.cpp
+          python3 speed_limit/ask_early.py $src
+          cmake -S $src -B work/b -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_METAL=OFF -DGGML_BLAS=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_UI=OFF
+          cmake --build work/b -j 4 --target llama-bench llama-completion
+          cc -O3 speed_limit/memory_limit.c -o work/limit -lpthread
+      - name: Race
+        run: python3 speed_limit/race.py work/b/bin work/limit $(getconf _NPROCESSORS_ONLN) 7 work/Q4_K_M.gguf work/Q4_0.gguf work/Q8_0.gguf
